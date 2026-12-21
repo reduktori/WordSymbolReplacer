@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
+using System.Windows.Forms;
 using System.Xml;
 
 namespace WordSymbolReplacer
@@ -23,12 +26,24 @@ namespace WordSymbolReplacer
         }
     }
 
-    class Program
+    class ProcessResult
     {
-        const string WordNs = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-        const string DrawingNs = "http://schemas.openxmlformats.org/drawingml/2006/main";
-        const string XmlNs = "http://www.w3.org/XML/1998/namespace";
-        const string ConfigFileName = "replacements.txt";
+        public string OutputPath;
+        public string SourceExt;
+        public bool WasConverted;
+        public int ModifiedXmlParts;
+        public int TotalReplacements;
+        public int RemainingMatches;
+        public bool Verified;
+        public List<ReplaceRule> RulesSnapshot = new List<ReplaceRule>();
+    }
+
+    static class ReplacerCore
+    {
+        public const string WordNs = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        public const string DrawingNs = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        public const string XmlNs = "http://www.w3.org/XML/1998/namespace";
+        public const string ConfigFileName = "replacements.txt";
 
         static readonly HashSet<string> SkippedXmlNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -41,139 +56,58 @@ namespace WordSymbolReplacer
             "people.xml"
         };
 
-        static readonly HashSet<string> ConvertibleExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        public static readonly HashSet<string> ConvertibleExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             ".doc",
             ".rtf",
             ".odt"
         };
 
-        static int Main(string[] args)
+        public static string DefaultConfigPath
         {
-            Console.OutputEncoding = Encoding.UTF8;
-            Console.InputEncoding = Encoding.UTF8;
-
-            bool inPlace = false;
-            bool noPause = false;
-            string customConfigPath = null;
-            var files = new List<string>();
-
-            for (int i = 0; i < args.Length; i++)
-            {
-                string arg = args[i];
-                if (string.Equals(arg, "--in-place", StringComparison.OrdinalIgnoreCase))
-                {
-                    inPlace = true;
-                }
-                else if (string.Equals(arg, "--no-pause", StringComparison.OrdinalIgnoreCase))
-                {
-                    noPause = true;
-                }
-                else if (string.Equals(arg, "--config", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-                {
-                    customConfigPath = args[++i].Trim().Trim('"');
-                }
-                else if (!string.IsNullOrWhiteSpace(arg))
-                {
-                    files.Add(arg.Trim().Trim('"'));
-                }
-            }
-
-            string configPath = string.IsNullOrEmpty(customConfigPath)
-                ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ConfigFileName)
-                : Path.GetFullPath(customConfigPath);
-
-            EnsureDefaultConfig(configPath);
-
-            bool interactive = files.Count == 0;
-            if (interactive)
-            {
-                while (true)
-                {
-                    var previewRules = LoadRules(configPath);
-                    Console.WriteLine("=== WordSymbolReplacer ===");
-                    Console.WriteLine("\u041F\u0440\u0430\u0432\u0438\u043B\u0430 \u0437\u0430\u043C\u0435\u043D\u044B (\u0437\u0430\u0433\u0440\u0443\u0436\u0435\u043D\u043E: " + previewRules.Count + "): " + configPath);
-                    foreach (var r in previewRules)
-                    {
-                        Console.WriteLine("  " + FormatRuleForDisplay(r));
-                    }
-                    Console.WriteLine();
-                    Console.WriteLine("\u041F\u043E\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u044E\u0442\u0441\u044F: .docx, \u0430 \u0442\u0430\u043A\u0436\u0435 .doc / .rtf / .odt (\u0430\u0432\u0442\u043E\u043A\u043E\u043D\u0432\u0435\u0440\u0442\u0430\u0446\u0438\u044F \u0432 .docx \u0447\u0435\u0440\u0435\u0437 Word)");
-                    Console.WriteLine("\u0412\u0432\u0435\u0434\u0438\u0442\u0435 \u00ABn\u00BB \u0447\u0442\u043E\u0431\u044B \u043E\u0442\u043A\u0440\u044B\u0442\u044C \u0441\u043F\u0438\u0441\u043E\u043A \u0437\u0430\u043C\u0435\u043D \u0432 \u0411\u043B\u043E\u043A\u043D\u043E\u0442\u0435, \u0438\u043B\u0438 Enter \u0434\u043B\u044F \u0432\u044B\u0445\u043E\u0434\u0430.");
-                    Console.Write("\u041F\u0435\u0440\u0435\u0442\u0430\u0449\u0438\u0442\u0435 \u0444\u0430\u0439\u043B \u0441\u044E\u0434\u0430 \u0438 \u043D\u0430\u0436\u043C\u0438\u0442\u0435 Enter: ");
-
-                    string input = Console.ReadLine();
-                    if (string.IsNullOrWhiteSpace(input))
-                        return 0;
-
-                    string trimmed = input.Trim().Trim('"');
-                    if (string.Equals(trimmed, "n", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(trimmed, "\u0442", StringComparison.OrdinalIgnoreCase))
-                    {
-                        try
-                        {
-                            Process.Start("notepad.exe", "\"" + configPath + "\"");
-                            Console.WriteLine("\u041E\u0442\u043A\u0440\u044B\u0442 \u0444\u0430\u0439\u043B \u043D\u0430\u0441\u0442\u0440\u043E\u0435\u043A. \u041F\u043E\u0441\u043B\u0435 \u0441\u043E\u0445\u0440\u0430\u043D\u0435\u043D\u0438\u044F \u043D\u0430\u0436\u043C\u0438\u0442\u0435 Enter, \u0447\u0442\u043E\u0431\u044B \u043E\u0431\u043D\u043E\u0432\u0438\u0442\u044C \u0441\u043F\u0438\u0441\u043E\u043A...");
-                            Console.ReadLine();
-                            Console.WriteLine();
-                        }
-                        catch (Exception ex)
-                        {
-                            Console.WriteLine("\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043E\u0442\u043A\u0440\u044B\u0442\u044C \u0411\u043B\u043E\u043A\u043D\u043E\u0442: " + ex.Message);
-                        }
-                        continue;
-                    }
-
-                    files.Add(trimmed);
-                    break;
-                }
-            }
-
-            List<ReplaceRule> rules;
-            try
-            {
-                rules = LoadRules(configPath);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("\u041E\u0428\u0418\u0411\u041A\u0410 \u0447\u0442\u0435\u043D\u0438\u044F \u043D\u0430\u0441\u0442\u0440\u043E\u0435\u043A \"" + configPath + "\": " + ex.Message);
-                return 1;
-            }
-
-            if (rules.Count == 0)
-            {
-                Console.WriteLine("\u0412 \u0444\u0430\u0439\u043B\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0435\u043A \u043D\u0435\u0442 \u043D\u0438 \u043E\u0434\u043D\u043E\u0433\u043E \u043F\u0440\u0430\u0432\u0438\u043B\u0430: " + configPath);
-                return 1;
-            }
-
-            int exitCode = 0;
-            foreach (var file in files)
-            {
-                try
-                {
-                    foreach (var r in rules)
-                        r.Count = 0;
-                    ProcessFile(file, rules, inPlace, configPath);
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine();
-                    Console.WriteLine("\u041E\u0428\u0418\u0411\u041A\u0410 \u043F\u0440\u0438 \u043E\u0431\u0440\u0430\u0431\u043E\u0442\u043A\u0435 \"" + file + "\": " + ex.Message);
-                    exitCode = 1;
-                }
-            }
-
-            if (interactive && !noPause)
-            {
-                Console.WriteLine();
-                Console.Write("\u041D\u0430\u0436\u043C\u0438\u0442\u0435 Enter \u0434\u043B\u044F \u0432\u044B\u0445\u043E\u0434\u0430...");
-                Console.ReadLine();
-            }
-
-            return exitCode;
+            get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ConfigFileName); }
         }
 
-        static void EnsureDefaultConfig(string configPath)
+        public static List<string> ExpandInputPaths(IEnumerable<string> rawPaths)
+        {
+            var result = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var raw in rawPaths)
+            {
+                if (string.IsNullOrWhiteSpace(raw))
+                    continue;
+                string cleaned = raw.Trim().Trim('"');
+                if (Directory.Exists(cleaned))
+                {
+                    foreach (var file in Directory.GetFiles(cleaned, "*.*", SearchOption.AllDirectories))
+                    {
+                        string name = Path.GetFileName(file);
+                        if (name.StartsWith("~$", StringComparison.Ordinal))
+                            continue;
+                        if (name.EndsWith("_fixed.docx", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        string ext = Path.GetExtension(file);
+                        if (string.Equals(ext, ".docx", StringComparison.OrdinalIgnoreCase) || ConvertibleExtensions.Contains(ext))
+                        {
+                            string full = Path.GetFullPath(file);
+                            if (seen.Add(full))
+                                result.Add(full);
+                        }
+                    }
+                }
+                else if (File.Exists(cleaned))
+                {
+                    string full = Path.GetFullPath(cleaned);
+                    if (seen.Add(full))
+                        result.Add(full);
+                }
+            }
+
+            return result;
+        }
+
+        public static void EnsureDefaultConfig(string configPath)
         {
             if (File.Exists(configPath))
                 return;
@@ -183,43 +117,43 @@ namespace WordSymbolReplacer
                 Directory.CreateDirectory(dir);
 
             var sb = new StringBuilder();
-            sb.AppendLine("# \u0421\u043F\u0438\u0441\u043E\u043A \u0437\u0430\u043C\u0435\u043D \u0434\u043B\u044F WordSymbolReplacer");
-            sb.AppendLine("# \u0424\u043E\u0440\u043C\u0430\u0442: \u0447\u0442\u043E \u0438\u0441\u043A\u0430\u0442\u044C => \u043D\u0430 \u0447\u0442\u043E \u043C\u0435\u043D\u044F\u0442\u044C");
-            sb.AppendLine("# \u041C\u043E\u0436\u043D\u043E \u043C\u0435\u043D\u044F\u0442\u044C, \u0443\u0434\u0430\u043B\u044F\u0442\u044C \u0438 \u0434\u043E\u0431\u0430\u0432\u043B\u044F\u0442\u044C \u0441\u0438\u043C\u0432\u043E\u043B\u044B, \u0441\u043B\u043E\u0432\u0430 \u0438\u043B\u0438 \u0444\u0440\u0430\u0437\u044B.");
-            sb.AppendLine("# \u0421\u0442\u0440\u043E\u043A\u0438, \u043D\u0430\u0447\u0438\u043D\u0430\u044E\u0449\u0438\u0435\u0441\u044F \u0441 #, \u0438\u0433\u043D\u043E\u0440\u0438\u0440\u0443\u044E\u0442\u0441\u044F.");
-            sb.AppendLine("# \u0421\u043F\u0435\u0446\u043E\u0431\u043E\u0437\u043D\u0430\u0447\u0435\u043D\u0438\u044F: \\s = \u043F\u0440\u043E\u0431\u0435\u043B, \\t = \u0442\u0430\u0431\u0443\u043B\u044F\u0446\u0438\u044F, \\nbsp = \u043D\u0435\u0440\u0430\u0437\u0440\u044B\u0432\u043D\u044B\u0439 \u043F\u0440\u043E\u0431\u0435\u043B, \\shy = \u043C\u044F\u0433\u043A\u0438\u0439 \u043F\u0435\u0440\u0435\u043D\u043E\u0441, \\\\ = \u043E\u0431\u0440\u0430\u0442\u043D\u044B\u0439 \u0441\u043B\u044D\u0448.");
+            sb.AppendLine("# Список замен для WordSymbolReplacer");
+            sb.AppendLine("# Формат: что искать => на что менять");
+            sb.AppendLine("# Можно менять, удалять и добавлять символы, слова или фразы.");
+            sb.AppendLine("# Строки, начинающиеся с #, игнорируются.");
+            sb.AppendLine("# Спецобозначения: \\s = пробел, \\t = табуляция, \\nbsp = неразрывный пробел, \\shy = мягкий перенос, \\\\ = обратный слэш.");
             sb.AppendLine("#");
-            sb.AppendLine("# \u0428\u043F\u0430\u0440\u0433\u0430\u043B\u043A\u0430 \u043F\u043E \u0441\u043F\u0435\u0446\u0441\u0438\u043C\u0432\u043E\u043B\u0430\u043C (\u043C\u043E\u0436\u043D\u043E \u043F\u0440\u043E\u0441\u0442\u043E \u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C):");
-            sb.AppendLine("#   \u0422\u0438\u0440\u0435 \u0438 \u043C\u0438\u043D\u0443\u0441\u044B:  \u2014 (\u0434\u043B\u0438\u043D\u043D\u043E\u0435)  \u2013 (\u0441\u0440\u0435\u0434\u043D\u0435\u0435)  \u2015 (\u0433\u043E\u0440\u0438\u0437\u043E\u043D\u0442. \u0447\u0435\u0440\u0442\u0430)  \u2012 (\u0446\u0438\u0444\u0440\u043E\u0432\u043E\u0435)  \u2212 (\u043C\u0438\u043D\u0443\u0441)");
-            sb.AppendLine("#   \u041A\u0430\u0432\u044B\u0447\u043A\u0438:        \u00AB \u00BB (\u0451\u043B\u043E\u0447\u043A\u0438)  \u201E \u201C \u201D (\u043B\u0430\u043F\u043A\u0438 / \u0430\u043D\u0433\u043B\u0438\u0439\u0441\u043A\u0438\u0435)  \u2018 \u2019 (\u043E\u0434\u0438\u043D\u043E\u0447\u043D\u044B\u0435 / \u0430\u043F\u043E\u0441\u0442\u0440\u043E\u0444)");
-            sb.AppendLine("#   \u0422\u0438\u043F\u043E\u0433\u0440\u0430\u0444\u0438\u043A\u0430:    \u2026 (\u043C\u043D\u043E\u0433\u043E\u0442\u043E\u0447\u0438\u0435)  \u2116 (\u043D\u043E\u043C\u0435\u0440)  \u00A7 (\u043F\u0430\u0440\u0430\u0433\u0440\u0430\u0444)  \u2022 (\u0442\u043E\u0447\u043A\u0430-\u043C\u0430\u0440\u043A\u0435\u0440)");
-            sb.AppendLine("#   \u041F\u0440\u043E\u0447\u0438\u0435 \u0437\u043D\u0430\u043A\u0438:   \u00B0 (\u0433\u0440\u0430\u0434\u0443\u0441)  \u00B1 (\u043F\u043B\u044E\u0441-\u043C\u0438\u043D\u0443\u0441)  \u00D7 (\u0443\u043C\u043D\u043E\u0436\u0438\u0442\u044C)  \u00A9 \u00AE \u2122  \u2190 \u2192 (\u0441\u0442\u0440\u0435\u043B\u043A\u0438)");
-            sb.AppendLine("#   \u041D\u0435\u0432\u0438\u0434\u0438\u043C\u044B\u0435:      \\nbsp (\u043D\u0435\u0440\u0430\u0437\u0440\u044B\u0432\u043D\u044B\u0439 \u043F\u0440\u043E\u0431\u0435\u043B)  \\shy (\u043C\u044F\u0433\u043A\u0438\u0439 \u043F\u0435\u0440\u0435\u043D\u043E\u0441)");
+            sb.AppendLine("# Шпаргалка по спецсимволам (можно просто копировать):");
+            sb.AppendLine("#   Тире и минусы:  — (длинное)  – (среднее)  ― (горизонт. черта)  ‒ (цифровое)  − (минус)");
+            sb.AppendLine("#   Кавычки:        « » (ёлочки)  „ “ ” (лапки / английские)  ‘ ’ (одиночные / апостроф)");
+            sb.AppendLine("#   Типографика:    … (многоточие)  № (номер)  § (параграф)  • (точка-маркер)");
+            sb.AppendLine("#   Прочие знаки:   ° (градус)  ± (плюс-минус)  × (умножить)  © ® ™  ← → (стрелки)");
+            sb.AppendLine("#   Невидимые:      \\nbsp (неразрывный пробел)  \\shy (мягкий перенос)");
             sb.AppendLine("#");
-            sb.AppendLine("# \u041F\u0440\u0438\u043C\u0435\u0440\u044B:");
-            sb.AppendLine("#   \u2026 => ...");
-            sb.AppendLine("#   \u201C => \"");
-            sb.AppendLine("#   \u201D => \"");
+            sb.AppendLine("# Примеры:");
+            sb.AppendLine("#   … => ...");
+            sb.AppendLine("#   “ => \"");
+            sb.AppendLine("#   ” => \"");
             sb.AppendLine("#   \\nbsp => \\s");
             sb.AppendLine("#   \\shy =>");
-            sb.AppendLine("#   \u0442.\u0434. => \u0438 \u0442\u0430\u043A \u0434\u0430\u043B\u0435\u0435");
-            sb.AppendLine("#   \u043B\u0438\u0448\u043D\u0435\u0435 \u0441\u043B\u043E\u0432\u043E =>");
+            sb.AppendLine("#   т.д. => и так далее");
+            sb.AppendLine("#   лишнее слово =>");
             sb.AppendLine("#   \\s\\s => \\s");
             sb.AppendLine();
             sb.AppendLine("--- => -");
-            sb.AppendLine("\u2014 => -");
-            sb.AppendLine("\u2013 => -");
-            sb.AppendLine("\u00AB => \"");
-            sb.AppendLine("\u00BB => \"");
-            sb.AppendLine("\u0451 => \u0435");
-            sb.AppendLine("\u0401 => \u0415");
-            sb.AppendLine("\u044A => \u044C");
-            sb.AppendLine("\u042A => \u042C");
+            sb.AppendLine("— => -");
+            sb.AppendLine("– => -");
+            sb.AppendLine("« => \"");
+            sb.AppendLine("» => \"");
+            sb.AppendLine("ё => е");
+            sb.AppendLine("Ё => Е");
+            sb.AppendLine("ъ => ь");
+            sb.AppendLine("Ъ => Ь");
 
             File.WriteAllText(configPath, sb.ToString(), new UTF8Encoding(true));
         }
 
-        static List<ReplaceRule> LoadRules(string configPath)
+        public static List<ReplaceRule> LoadRules(string configPath)
         {
             var rules = new List<ReplaceRule>();
             string[] lines = File.ReadAllLines(configPath, Encoding.UTF8);
@@ -283,16 +217,11 @@ namespace WordSymbolReplacer
             return sb.ToString();
         }
 
-        static string FormatRuleForDisplay(ReplaceRule r)
+        public static string FormatRuleForDisplay(ReplaceRule r)
         {
-            string f = EscapeForDisplay(r.Find);
-            string rep = r.Replace.Length == 0 ? "(\u0443\u0434\u0430\u043B\u0438\u0442\u044C)" : "\"" + EscapeForDisplay(r.Replace) + "\"";
+            string f = r.Find.Replace("\t", "\\t");
+            string rep = r.Replace.Length == 0 ? "(удалить)" : "\"" + r.Replace.Replace("\t", "\\t") + "\"";
             return "\"" + f + "\" -> " + rep;
-        }
-
-        static string EscapeForDisplay(string s)
-        {
-            return s.Replace("\t", "\\t");
         }
 
         static string ConvertToDocxWithWord(string inputPath, string targetDocxPath)
@@ -301,8 +230,8 @@ namespace WordSymbolReplacer
             if (wordType == null)
             {
                 throw new InvalidOperationException(
-                    "\u0414\u043B\u044F \u0430\u0432\u0442\u043E\u043C\u0430\u0442\u0438\u0447\u0435\u0441\u043A\u043E\u0439 \u043A\u043E\u043D\u0432\u0435\u0440\u0442\u0430\u0446\u0438\u0438 " + Path.GetExtension(inputPath) +
-                    " \u0432 .docx \u0442\u0440\u0435\u0431\u0443\u0435\u0442\u0441\u044F \u0443\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D\u043D\u044B\u0439 Microsoft Word.");
+                    "Для автоматической конвертации " + Path.GetExtension(inputPath) +
+                    " в .docx требуется установленный Microsoft Word.");
             }
 
             object wordApp = null;
@@ -321,7 +250,7 @@ namespace WordSymbolReplacer
                     BindingFlags.InvokeMethod,
                     null,
                     docs,
-                    new object[] { inputPath, false, true } // FileName, ConfirmConversions, ReadOnly
+                    new object[] { inputPath, false, true }
                 );
 
                 // wdFormatXMLDocument = 12 (.docx)
@@ -366,34 +295,34 @@ namespace WordSymbolReplacer
             if (normalized.StartsWith("word/theme/", StringComparison.OrdinalIgnoreCase))
                 return false;
             string fileName = Path.GetFileName(normalized);
-            if (SkippedXmlNames.Contains(fileName))
-                return false;
-            return true;
+            return !SkippedXmlNames.Contains(fileName);
         }
 
         static bool IsTextElement(XmlNode node)
         {
-            if (node == null || node.NodeType != XmlNodeType.Element)
-                return false;
-            if (node.LocalName != "t")
-                return false;
-            return node.NamespaceURI == WordNs || node.NamespaceURI == DrawingNs;
+            return node != null &&
+                   node.NodeType == XmlNodeType.Element &&
+                   node.LocalName == "t" &&
+                   (node.NamespaceURI == WordNs || node.NamespaceURI == DrawingNs);
         }
 
         static bool IsParagraphElement(XmlNode node)
         {
-            if (node == null || node.NodeType != XmlNodeType.Element)
-                return false;
-            if (node.LocalName != "p")
-                return false;
-            return node.NamespaceURI == WordNs || node.NamespaceURI == DrawingNs;
+            return node != null &&
+                   node.NodeType == XmlNodeType.Element &&
+                   node.LocalName == "p" &&
+                   (node.NamespaceURI == WordNs || node.NamespaceURI == DrawingNs);
         }
 
-        static void ProcessFile(string inputPath, List<ReplaceRule> rules, bool inPlace, string configPath)
+        public static ProcessResult ProcessFile(string inputPath, List<ReplaceRule> rulesTemplate, bool inPlace, bool verify)
         {
             string fullInputPath = Path.GetFullPath(inputPath);
             if (!File.Exists(fullInputPath))
-                throw new FileNotFoundException("\u0424\u0430\u0439\u043B \u043D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D.", fullInputPath);
+                throw new FileNotFoundException("Файл не найден.", fullInputPath);
+
+            var rules = new List<ReplaceRule>(rulesTemplate.Count);
+            foreach (var r in rulesTemplate)
+                rules.Add(new ReplaceRule(r.Find, r.Replace));
 
             string ext = Path.GetExtension(fullInputPath);
             string dir = Path.GetDirectoryName(fullInputPath);
@@ -406,28 +335,21 @@ namespace WordSymbolReplacer
             if (ConvertibleExtensions.Contains(ext))
             {
                 convertedTempPath = Path.Combine(dir, nameNoExt + "_conv_" + Guid.NewGuid().ToString("N") + ".docx");
-                Console.WriteLine("\u041A\u043E\u043D\u0432\u0435\u0440\u0442\u0430\u0446\u0438\u044F " + ext + " -> .docx \u0447\u0435\u0440\u0435\u0437 Microsoft Word...");
                 ConvertToDocxWithWord(fullInputPath, convertedTempPath);
                 sourceDocxPath = convertedTempPath;
                 wasConverted = true;
             }
             else if (!string.Equals(ext, ".docx", StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidOperationException("\u041D\u0435\u043F\u043E\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0435\u043C\u044B\u0439 \u0444\u043E\u0440\u043C\u0430\u0442: " + ext + " (\u043F\u043E\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u044E\u0442\u0441\u044F .docx, .doc, .rtf, .odt)");
+                throw new InvalidOperationException("Неподдерживаемый формат: " + ext + " (поддерживаются .docx, .doc, .rtf, .odt)");
             }
 
             string outputPath = (inPlace && !wasConverted)
                 ? fullInputPath
                 : Path.Combine(dir, nameNoExt + (wasConverted ? ".docx" : "_fixed.docx"));
 
-            if (wasConverted && inPlace && File.Exists(outputPath))
-            {
-                // Overwrite target .docx directly when --in-place is passed
-            }
-            else if (wasConverted && !inPlace && File.Exists(outputPath))
-            {
+            if (wasConverted && !inPlace && File.Exists(outputPath))
                 outputPath = Path.Combine(dir, nameNoExt + "_fixed.docx");
-            }
 
             string tempPath = Path.Combine(dir, nameNoExt + "_tmp_" + Guid.NewGuid().ToString("N") + ".docx");
             int modifiedXmlParts = 0;
@@ -500,33 +422,79 @@ namespace WordSymbolReplacer
             }
 
             int total = 0;
-            Console.WriteLine();
-            Console.WriteLine("\u0413\u043E\u0442\u043E\u0432\u043E: " + outputPath);
-            Console.WriteLine("\u0424\u0430\u0439\u043B \u043F\u0440\u0430\u0432\u0438\u043B: " + configPath);
-            if (wasConverted)
-                Console.WriteLine("\u0412\u044B\u043F\u043E\u043B\u043D\u0435\u043D\u0430 \u043A\u043E\u043D\u0432\u0435\u0440\u0442\u0430\u0446\u0438\u044F: " + ext + " -> .docx");
-            Console.WriteLine("\u0418\u0437\u043C\u0435\u043D\u0435\u043D\u043E XML-\u0447\u0430\u0441\u0442\u0435\u0439: " + modifiedXmlParts);
             foreach (var r in rules)
-            {
                 total += r.Count;
-                Console.WriteLine("  " + FormatRuleForDisplay(r) + " : " + r.Count);
-            }
-            Console.WriteLine("\u0412\u0441\u0435\u0433\u043E \u0437\u0430\u043C\u0435\u043D: " + total);
+
+            var res = new ProcessResult
+            {
+                OutputPath = outputPath,
+                SourceExt = ext,
+                WasConverted = wasConverted,
+                ModifiedXmlParts = modifiedXmlParts,
+                TotalReplacements = total,
+                RulesSnapshot = rules,
+                Verified = verify
+            };
+
+            if (verify)
+                res.RemainingMatches = CountRemainingMatches(outputPath, rules);
+
+            return res;
         }
 
-        static bool ProcessXmlBytes(byte[] rawBytes, List<ReplaceRule> rules, out byte[] updatedBytes)
+        static int CountRemainingMatches(string docxPath, List<ReplaceRule> rules)
         {
-            var doc = new XmlDocument();
-            doc.PreserveWhitespace = true;
-            using (var ms = new MemoryStream(rawBytes))
+            int remaining = 0;
+            using (var stream = new FileStream(docxPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Read))
             {
-                doc.Load(ms);
+                foreach (var entry in zip.Entries)
+                {
+                    if (!ShouldProcessEntry(entry.FullName))
+                        continue;
+
+                    var doc = new XmlDocument();
+                    doc.PreserveWhitespace = true;
+                    using (var es = entry.Open())
+                    {
+                        doc.Load(es);
+                    }
+
+                    var groups = GroupTextElements(doc);
+                    foreach (var list in groups)
+                    {
+                        var sb = new StringBuilder();
+                        foreach (var el in list)
+                            sb.Append(el.InnerText ?? string.Empty);
+                        string combined = sb.ToString();
+
+                        foreach (var rule in rules)
+                        {
+                            if (rule.Find.Length == 0)
+                                continue;
+                            if (rule.Replace.Length > 0 && rule.Replace.IndexOf(rule.Find, StringComparison.Ordinal) >= 0)
+                                continue;
+
+                            int pos = 0;
+                            while (true)
+                            {
+                                int idx = combined.IndexOf(rule.Find, pos, StringComparison.Ordinal);
+                                if (idx < 0)
+                                    break;
+                                remaining++;
+                                pos = idx + rule.Find.Length;
+                            }
+                        }
+                    }
+                }
             }
+            return remaining;
+        }
 
-            bool modified = false;
-
+        static List<List<XmlElement>> GroupTextElements(XmlDocument doc)
+        {
             var groups = new Dictionary<XmlNode, List<XmlElement>>();
-            var ungrouped = new List<XmlElement>();
+            var result = new List<List<XmlElement>>();
 
             foreach (XmlNode node in doc.GetElementsByTagName("*"))
             {
@@ -553,24 +521,32 @@ namespace WordSymbolReplacer
                     {
                         list = new List<XmlElement>();
                         groups[para] = list;
+                        result.Add(list);
                     }
                     list.Add(textEl);
                 }
                 else
                 {
-                    ungrouped.Add(textEl);
+                    result.Add(new List<XmlElement> { textEl });
                 }
             }
 
-            foreach (var list in groups.Values)
+            return result;
+        }
+
+        static bool ProcessXmlBytes(byte[] rawBytes, List<ReplaceRule> rules, out byte[] updatedBytes)
+        {
+            var doc = new XmlDocument();
+            doc.PreserveWhitespace = true;
+            using (var ms = new MemoryStream(rawBytes))
             {
-                if (ApplyRulesToRunGroup(list, rules))
-                    modified = true;
+                doc.Load(ms);
             }
 
-            foreach (var el in ungrouped)
+            bool modified = false;
+            foreach (var list in GroupTextElements(doc))
             {
-                if (ApplyRulesToRunGroup(new List<XmlElement> { el }, rules))
+                if (ApplyRulesToRunGroup(list, rules))
                     modified = true;
             }
 
@@ -605,7 +581,6 @@ namespace WordSymbolReplacer
                 return false;
 
             bool anyModified = false;
-
             var texts = new string[elements.Count];
             for (int i = 0; i < elements.Count; i++)
                 texts[i] = elements[i].InnerText ?? string.Empty;
@@ -615,68 +590,74 @@ namespace WordSymbolReplacer
                 if (rule.Find.Length == 0)
                     continue;
 
-                var sb = new StringBuilder();
-                var starts = new int[elements.Count];
-                var lengths = new int[elements.Count];
+                // Repeat shrinking self-overlapping rules (e.g. "  " -> " ") so 3+ spaces collapse to 1
+                int maxPasses = (rule.Replace.Length < rule.Find.Length && rule.Replace.Length > 0 &&
+                                 rule.Find.IndexOf(rule.Replace, StringComparison.Ordinal) >= 0) ? 20 : 1;
 
-                for (int i = 0; i < elements.Count; i++)
+                for (int pass = 0; pass < maxPasses; pass++)
                 {
-                    starts[i] = sb.Length;
-                    lengths[i] = texts[i].Length;
-                    sb.Append(texts[i]);
-                }
-
-                string combined = sb.ToString();
-                if (combined.Length < rule.Find.Length)
-                    continue;
-
-                var matches = new List<int>();
-                int searchPos = 0;
-                while (true)
-                {
-                    int idx = combined.IndexOf(rule.Find, searchPos, StringComparison.Ordinal);
-                    if (idx < 0)
-                        break;
-                    matches.Add(idx);
-                    searchPos = idx + rule.Find.Length;
-                }
-
-                if (matches.Count == 0)
-                    continue;
-
-                anyModified = true;
-                rule.Count += matches.Count;
-
-                // Apply matches from right to left so offsets stay valid
-                for (int m = matches.Count - 1; m >= 0; m--)
-                {
-                    int matchStart = matches[m];
-                    int matchEnd = matchStart + rule.Find.Length;
-                    bool inserted = false;
+                    var sb = new StringBuilder();
+                    var starts = new int[elements.Count];
+                    var lengths = new int[elements.Count];
 
                     for (int i = 0; i < elements.Count; i++)
                     {
-                        int elStart = starts[i];
-                        int elEnd = elStart + lengths[i];
-                        if (elEnd <= matchStart || elStart >= matchEnd)
-                            continue;
-
-                        int localStart = Math.Max(0, matchStart - elStart);
-                        int localEnd = Math.Min(lengths[i], matchEnd - elStart);
-
-                        string before = texts[i].Substring(0, localStart);
-                        string after = texts[i].Substring(localEnd);
-
-                        if (!inserted)
-                        {
-                            texts[i] = before + rule.Replace + after;
-                            inserted = true;
-                        }
-                        else
-                        {
-                            texts[i] = before + after;
-                        }
+                        starts[i] = sb.Length;
                         lengths[i] = texts[i].Length;
+                        sb.Append(texts[i]);
+                    }
+
+                    string combined = sb.ToString();
+                    if (combined.Length < rule.Find.Length)
+                        break;
+
+                    var matches = new List<int>();
+                    int searchPos = 0;
+                    while (true)
+                    {
+                        int idx = combined.IndexOf(rule.Find, searchPos, StringComparison.Ordinal);
+                        if (idx < 0)
+                            break;
+                        matches.Add(idx);
+                        searchPos = idx + rule.Find.Length;
+                    }
+
+                    if (matches.Count == 0)
+                        break;
+
+                    anyModified = true;
+                    rule.Count += matches.Count;
+
+                    for (int m = matches.Count - 1; m >= 0; m--)
+                    {
+                        int matchStart = matches[m];
+                        int matchEnd = matchStart + rule.Find.Length;
+                        bool inserted = false;
+
+                        for (int i = 0; i < elements.Count; i++)
+                        {
+                            int elStart = starts[i];
+                            int elEnd = elStart + lengths[i];
+                            if (elEnd <= matchStart || elStart >= matchEnd)
+                                continue;
+
+                            int localStart = Math.Max(0, matchStart - elStart);
+                            int localEnd = Math.Min(lengths[i], matchEnd - elStart);
+
+                            string before = texts[i].Substring(0, localStart);
+                            string after = texts[i].Substring(localEnd);
+
+                            if (!inserted)
+                            {
+                                texts[i] = before + rule.Replace + after;
+                                inserted = true;
+                            }
+                            else
+                            {
+                                texts[i] = before + after;
+                            }
+                            lengths[i] = texts[i].Length;
+                        }
                     }
                 }
             }
@@ -698,6 +679,422 @@ namespace WordSymbolReplacer
             }
 
             return true;
+        }
+    }
+
+    class MainForm : Form
+    {
+        readonly string _configPath;
+        readonly string[] _initialPaths;
+        readonly Panel _dropPanel;
+        readonly CheckBox _chkInPlace;
+        readonly CheckBox _chkVerify;
+        readonly Label _lblRules;
+        readonly Button _btnConfig;
+        readonly Button _btnFiles;
+        readonly Button _btnFolder;
+        readonly Button _btnClear;
+        readonly TextBox _txtLog;
+        bool _busy;
+
+        public MainForm(string configPath, bool initialInPlace, string[] initialPaths)
+        {
+            _configPath = configPath;
+            _initialPaths = initialPaths ?? new string[0];
+
+            Text = "WordSymbolReplacer";
+            ClientSize = new Size(540, 460);
+            MinimumSize = new Size(460, 380);
+            StartPosition = FormStartPosition.CenterScreen;
+            Font = new Font("Segoe UI", 9F);
+            AllowDrop = true;
+            DragEnter += OnDragEnter;
+            DragDrop += OnDragDrop;
+
+            _dropPanel = new Panel
+            {
+                Location = new Point(14, 14),
+                Size = new Size(512, 118),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                BackColor = Color.FromArgb(245, 248, 255),
+                BorderStyle = BorderStyle.FixedSingle,
+                AllowDrop = true
+            };
+            _dropPanel.DragEnter += OnDragEnter;
+            _dropPanel.DragDrop += OnDragDrop;
+
+            var lblDrop = new Label
+            {
+                Text = "Перетащите файлы (.docx, .doc, .rtf, .odt)\nили целую папку сюда",
+                TextAlign = ContentAlignment.MiddleCenter,
+                Location = new Point(10, 14),
+                Size = new Size(490, 46),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                ForeColor = Color.FromArgb(35, 55, 95),
+                Font = new Font("Segoe UI", 10F, FontStyle.Regular),
+                AllowDrop = true
+            };
+            lblDrop.DragEnter += OnDragEnter;
+            lblDrop.DragDrop += OnDragDrop;
+
+            _btnFiles = new Button
+            {
+                Text = "Выбрать файлы...",
+                Size = new Size(150, 32),
+                Location = new Point(98, 70),
+                Anchor = AnchorStyles.Top
+            };
+            _btnFiles.Click += OnChooseFiles;
+
+            _btnFolder = new Button
+            {
+                Text = "Выбрать папку...",
+                Size = new Size(150, 32),
+                Location = new Point(264, 70),
+                Anchor = AnchorStyles.Top
+            };
+            _btnFolder.Click += OnChooseFolder;
+
+            _dropPanel.Controls.Add(lblDrop);
+            _dropPanel.Controls.Add(_btnFiles);
+            _dropPanel.Controls.Add(_btnFolder);
+
+            _chkInPlace = new CheckBox
+            {
+                Text = "Перезаписывать исходный файл (иначе создаётся копия _fixed.docx)",
+                Location = new Point(16, 144),
+                Size = new Size(508, 22),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                Checked = initialInPlace
+            };
+
+            _chkVerify = new CheckBox
+            {
+                Text = "Проверять файл после замены",
+                Location = new Point(16, 168),
+                Size = new Size(320, 22),
+                Checked = true
+            };
+
+            _lblRules = new Label
+            {
+                Location = new Point(16, 200),
+                Size = new Size(330, 24),
+                TextAlign = ContentAlignment.MiddleLeft,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+
+            _btnConfig = new Button
+            {
+                Text = "Настроить замены",
+                Size = new Size(156, 28),
+                Location = new Point(370, 197),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
+            };
+            _btnConfig.Click += OnOpenConfig;
+
+            var lblReport = new Label
+            {
+                Text = "Отчёт:",
+                Location = new Point(16, 232),
+                Size = new Size(100, 18)
+            };
+
+            _txtLog = new TextBox
+            {
+                Location = new Point(14, 254),
+                Size = new Size(512, 158),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                BackColor = Color.White,
+                Font = new Font("Consolas", 9F)
+            };
+
+            _btnClear = new Button
+            {
+                Text = "Очистить",
+                Size = new Size(100, 28),
+                Location = new Point(426, 420),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Right
+            };
+            _btnClear.Click += delegate { _txtLog.Clear(); };
+
+            Controls.Add(_dropPanel);
+            Controls.Add(_chkInPlace);
+            Controls.Add(_chkVerify);
+            Controls.Add(_lblRules);
+            Controls.Add(_btnConfig);
+            Controls.Add(lblReport);
+            Controls.Add(_txtLog);
+            Controls.Add(_btnClear);
+
+            Activated += delegate { RefreshRulesCount(); };
+            Shown += delegate
+            {
+                RefreshRulesCount();
+                if (_initialPaths.Length > 0)
+                    StartProcessing(_initialPaths);
+            };
+        }
+
+        void RefreshRulesCount()
+        {
+            try
+            {
+                ReplacerCore.EnsureDefaultConfig(_configPath);
+                int count = ReplacerCore.LoadRules(_configPath).Count;
+                _lblRules.Text = "Правил в replacements.txt: " + count;
+            }
+            catch (Exception ex)
+            {
+                _lblRules.Text = "Ошибка чтения правил: " + ex.Message;
+            }
+        }
+
+        void OnOpenConfig(object sender, EventArgs e)
+        {
+            try
+            {
+                ReplacerCore.EnsureDefaultConfig(_configPath);
+                Process.Start("notepad.exe", "\"" + _configPath + "\"");
+            }
+            catch (Exception ex)
+            {
+                AppendLog("Не удалось открыть Блокнот: " + ex.Message);
+            }
+        }
+
+        void OnChooseFiles(object sender, EventArgs e)
+        {
+            using (var dlg = new OpenFileDialog())
+            {
+                dlg.Title = "Выберите документы Word";
+                dlg.Filter = "Документы Word (*.docx;*.doc;*.rtf;*.odt)|*.docx;*.doc;*.rtf;*.odt|Все файлы (*.*)|*.*";
+                dlg.Multiselect = true;
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                    StartProcessing(dlg.FileNames);
+            }
+        }
+
+        void OnChooseFolder(object sender, EventArgs e)
+        {
+            using (var dlg = new FolderBrowserDialog())
+            {
+                dlg.Description = "Выберите папку с документами Word";
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                    StartProcessing(new[] { dlg.SelectedPath });
+            }
+        }
+
+        void OnDragEnter(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                e.Effect = DragDropEffects.Copy;
+            else
+                e.Effect = DragDropEffects.None;
+        }
+
+        void OnDragDrop(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+                return;
+            var items = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (items != null && items.Length > 0)
+                StartProcessing(items);
+        }
+
+        void SetBusy(bool busy)
+        {
+            _busy = busy;
+            _btnFiles.Enabled = !busy;
+            _btnFolder.Enabled = !busy;
+            _btnConfig.Enabled = !busy;
+            _chkInPlace.Enabled = !busy;
+            _chkVerify.Enabled = !busy;
+            _dropPanel.BackColor = busy ? Color.FromArgb(240, 240, 240) : Color.FromArgb(245, 248, 255);
+        }
+
+        void AppendLog(string line)
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action<string>(AppendLog), line);
+                return;
+            }
+            _txtLog.AppendText(line + Environment.NewLine);
+        }
+
+        void StartProcessing(string[] rawPaths)
+        {
+            if (_busy)
+            {
+                AppendLog("Дождитесь завершения текущей обработки...");
+                return;
+            }
+
+            List<string> files;
+            try
+            {
+                files = ReplacerCore.ExpandInputPaths(rawPaths);
+            }
+            catch (Exception ex)
+            {
+                AppendLog("Ошибка чтения путей: " + ex.Message);
+                return;
+            }
+
+            if (files.Count == 0)
+            {
+                AppendLog("Подходящие файлы (.docx, .doc, .rtf, .odt) не найдены.");
+                return;
+            }
+
+            List<ReplaceRule> rules;
+            try
+            {
+                ReplacerCore.EnsureDefaultConfig(_configPath);
+                rules = ReplacerCore.LoadRules(_configPath);
+            }
+            catch (Exception ex)
+            {
+                AppendLog("Ошибка чтения replacements.txt: " + ex.Message);
+                return;
+            }
+
+            if (rules.Count == 0)
+            {
+                AppendLog("В файле replacements.txt нет ни одного правила.");
+                return;
+            }
+
+            bool inPlace = _chkInPlace.Checked;
+            bool verify = _chkVerify.Checked;
+
+            SetBusy(true);
+            AppendLog("Найдено файлов: " + files.Count);
+            AppendLog("");
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                int okCount = 0;
+                int errCount = 0;
+                int grandTotal = 0;
+
+                foreach (var file in files)
+                {
+                    try
+                    {
+                        if (ReplacerCore.ConvertibleExtensions.Contains(Path.GetExtension(file)))
+                            AppendLog("Конвертация " + Path.GetFileName(file) + " -> .docx ...");
+
+                        var res = ReplacerCore.ProcessFile(file, rules, inPlace, verify);
+                        okCount++;
+                        grandTotal += res.TotalReplacements;
+
+                        var sb = new StringBuilder();
+                        sb.AppendLine("Готово: " + res.OutputPath);
+                        if (res.WasConverted)
+                            sb.AppendLine("  Конвертирован: " + res.SourceExt + " -> .docx");
+                        foreach (var r in res.RulesSnapshot)
+                        {
+                            if (r.Count > 0)
+                                sb.AppendLine("  " + ReplacerCore.FormatRuleForDisplay(r) + " : " + r.Count);
+                        }
+                        sb.Append("  Всего замен: " + res.TotalReplacements);
+                        if (res.Verified)
+                            sb.Append(" | Осталось целевых: " + res.RemainingMatches);
+                        sb.AppendLine();
+                        AppendLog(sb.ToString());
+                    }
+                    catch (Exception ex)
+                    {
+                        errCount++;
+                        AppendLog("ОШИБКА: " + file);
+                        AppendLog("  " + ex.Message);
+                        AppendLog("");
+                    }
+                }
+
+                if (files.Count > 1)
+                    AppendLog("Итог: успешно " + okCount + ", ошибок " + errCount + ", всего замен: " + grandTotal + Environment.NewLine);
+
+                BeginInvoke(new Action(delegate
+                {
+                    SetBusy(false);
+                    RefreshRulesCount();
+                }));
+            });
+        }
+    }
+
+    static class Program
+    {
+        [STAThread]
+        static int Main(string[] args)
+        {
+            bool inPlace = false;
+            bool noGui = false;
+            string customConfig = null;
+            var paths = new List<string>();
+
+            for (int i = 0; i < args.Length; i++)
+            {
+                string arg = args[i];
+                if (string.Equals(arg, "--in-place", StringComparison.OrdinalIgnoreCase))
+                    inPlace = true;
+                else if (string.Equals(arg, "--no-gui", StringComparison.OrdinalIgnoreCase))
+                    noGui = true;
+                else if (string.Equals(arg, "--config", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    customConfig = args[++i].Trim().Trim('"');
+                else if (!string.IsNullOrWhiteSpace(arg))
+                    paths.Add(arg.Trim().Trim('"'));
+            }
+
+            string configPath = string.IsNullOrEmpty(customConfig)
+                ? ReplacerCore.DefaultConfigPath
+                : Path.GetFullPath(customConfig);
+
+            ReplacerCore.EnsureDefaultConfig(configPath);
+
+            if (noGui)
+                return RunCli(configPath, inPlace, paths);
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new MainForm(configPath, inPlace, paths.ToArray()));
+            return 0;
+        }
+
+        static int RunCli(string configPath, bool inPlace, List<string> rawPaths)
+        {
+            var files = ReplacerCore.ExpandInputPaths(rawPaths);
+            if (files.Count == 0)
+                return 1;
+
+            var rules = ReplacerCore.LoadRules(configPath);
+            if (rules.Count == 0)
+                return 1;
+
+            var report = new StringBuilder();
+            int exitCode = 0;
+            foreach (var file in files)
+            {
+                try
+                {
+                    var res = ReplacerCore.ProcessFile(file, rules, inPlace, true);
+                    report.AppendLine("OK: " + res.OutputPath + " | total=" + res.TotalReplacements + " | remaining=" + res.RemainingMatches);
+                }
+                catch (Exception ex)
+                {
+                    report.AppendLine("ERR: " + file + " | " + ex.Message);
+                    exitCode = 1;
+                }
+            }
+
+            File.WriteAllText(Path.Combine(Path.GetTempPath(), "wsr_cli_report.txt"), report.ToString(), Encoding.UTF8);
+            return exitCode;
         }
     }
 }
