@@ -9,7 +9,7 @@ Written in pure C# with zero external dependencies — compiles with the built-i
 ![WordSymbolReplacer GUI](screenshot.png)
 
 ## Features
-- Simple WinForms window with drag-and-drop support for **files and entire folders** (scans subfolders recursively, skipping Word temp files `~$*` and existing `*_fixed.docx` copies).
+- Simple WinForms window with a **RU / EN** language switcher (auto-detected from Windows locale) and drag-and-drop support for **files and entire folders** (scans subfolders recursively, skipping Word temp files `~$*` and existing `*_fixed.docx` copies).
 - Works directly on **`.docx`** files while preserving formatting and styles.
 - Automatically converts **`.doc`**, **`.rtf`**, and **`.odt`** to `.docx` via installed Microsoft Word.
 - Editable rules stored in `replacements.txt` next to the `.exe` (auto-created on first launch with a special-character cheat sheet).

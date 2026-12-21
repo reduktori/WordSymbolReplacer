@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
@@ -690,20 +691,26 @@ namespace WordSymbolReplacer
         readonly string _configPath;
         readonly string[] _initialPaths;
         readonly Panel _dropPanel;
+        readonly Label _lblDrop;
         readonly CheckBox _chkInPlace;
         readonly CheckBox _chkVerify;
         readonly Label _lblRules;
+        readonly Label _lblReport;
         readonly Button _btnConfig;
         readonly Button _btnFiles;
         readonly Button _btnFolder;
         readonly Button _btnClear;
+        readonly ComboBox _cmbLang;
         readonly TextBox _txtLog;
+        bool _isEn;
         bool _busy;
+        int _rulesCount;
 
         public MainForm(string configPath, bool initialInPlace, string[] initialPaths)
         {
             _configPath = configPath;
             _initialPaths = initialPaths ?? new string[0];
+            _isEn = !string.Equals(CultureInfo.CurrentUICulture.TwoLetterISOLanguageName, "ru", StringComparison.OrdinalIgnoreCase);
 
             Text = "WordSymbolReplacer";
             ClientSize = new Size(540, 460);
@@ -726,9 +733,8 @@ namespace WordSymbolReplacer
             _dropPanel.DragEnter += OnDragEnter;
             _dropPanel.DragDrop += OnDragDrop;
 
-            var lblDrop = new Label
+            _lblDrop = new Label
             {
-                Text = "Перетащите файлы (.docx, .doc, .rtf, .odt)\nили целую папку сюда",
                 TextAlign = ContentAlignment.MiddleCenter,
                 Location = new Point(10, 14),
                 Size = new Size(490, 46),
@@ -737,12 +743,11 @@ namespace WordSymbolReplacer
                 Font = new Font("Segoe UI", 10F, FontStyle.Regular),
                 AllowDrop = true
             };
-            lblDrop.DragEnter += OnDragEnter;
-            lblDrop.DragDrop += OnDragDrop;
+            _lblDrop.DragEnter += OnDragEnter;
+            _lblDrop.DragDrop += OnDragDrop;
 
             _btnFiles = new Button
             {
-                Text = "Выбрать файлы...",
                 Size = new Size(150, 32),
                 Location = new Point(98, 70),
                 Anchor = AnchorStyles.Top
@@ -751,20 +756,18 @@ namespace WordSymbolReplacer
 
             _btnFolder = new Button
             {
-                Text = "Выбрать папку...",
                 Size = new Size(150, 32),
                 Location = new Point(264, 70),
                 Anchor = AnchorStyles.Top
             };
             _btnFolder.Click += OnChooseFolder;
 
-            _dropPanel.Controls.Add(lblDrop);
+            _dropPanel.Controls.Add(_lblDrop);
             _dropPanel.Controls.Add(_btnFiles);
             _dropPanel.Controls.Add(_btnFolder);
 
             _chkInPlace = new CheckBox
             {
-                Text = "Перезаписывать исходный файл (иначе создаётся копия _fixed.docx)",
                 Location = new Point(16, 144),
                 Size = new Size(508, 22),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
@@ -773,9 +776,8 @@ namespace WordSymbolReplacer
 
             _chkVerify = new CheckBox
             {
-                Text = "Проверять файл после замены",
                 Location = new Point(16, 168),
-                Size = new Size(320, 22),
+                Size = new Size(340, 22),
                 Checked = true
             };
 
@@ -789,18 +791,16 @@ namespace WordSymbolReplacer
 
             _btnConfig = new Button
             {
-                Text = "Настроить замены",
                 Size = new Size(156, 28),
                 Location = new Point(370, 197),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
             _btnConfig.Click += OnOpenConfig;
 
-            var lblReport = new Label
+            _lblReport = new Label
             {
-                Text = "Отчёт:",
                 Location = new Point(16, 232),
-                Size = new Size(100, 18)
+                Size = new Size(140, 18)
             };
 
             _txtLog = new TextBox
@@ -815,9 +815,23 @@ namespace WordSymbolReplacer
                 Font = new Font("Consolas", 9F)
             };
 
+            _cmbLang = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Size = new Size(64, 24),
+                Location = new Point(14, 422),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Left
+            };
+            _cmbLang.Items.AddRange(new object[] { "RU", "EN" });
+            _cmbLang.SelectedIndex = _isEn ? 1 : 0;
+            _cmbLang.SelectedIndexChanged += delegate
+            {
+                _isEn = _cmbLang.SelectedIndex == 1;
+                ApplyLanguage();
+            };
+
             _btnClear = new Button
             {
-                Text = "Очистить",
                 Size = new Size(100, 28),
                 Location = new Point(426, 420),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right
@@ -829,9 +843,12 @@ namespace WordSymbolReplacer
             Controls.Add(_chkVerify);
             Controls.Add(_lblRules);
             Controls.Add(_btnConfig);
-            Controls.Add(lblReport);
+            Controls.Add(_lblReport);
             Controls.Add(_txtLog);
+            Controls.Add(_cmbLang);
             Controls.Add(_btnClear);
+
+            ApplyLanguage();
 
             Activated += delegate { RefreshRulesCount(); };
             Shown += delegate
@@ -842,17 +859,36 @@ namespace WordSymbolReplacer
             };
         }
 
+        string T(string ru, string en) { return _isEn ? en : ru; }
+
+        void ApplyLanguage()
+        {
+            _lblDrop.Text = T(
+                "Перетащите файлы (.docx, .doc, .rtf, .odt)\nили целую папку сюда",
+                "Drag and drop files (.docx, .doc, .rtf, .odt)\nor an entire folder here");
+            _btnFiles.Text = T("Выбрать файлы...", "Choose files...");
+            _btnFolder.Text = T("Выбрать папку...", "Choose folder...");
+            _chkInPlace.Text = T(
+                "Перезаписывать исходный файл (иначе создаётся копия _fixed.docx)",
+                "Overwrite original file (otherwise creates _fixed.docx copy)");
+            _chkVerify.Text = T("Проверять файл после замены", "Verify file after replacement");
+            _btnConfig.Text = T("Настроить замены", "Edit rules");
+            _lblReport.Text = T("Отчёт:", "Report:");
+            _btnClear.Text = T("Очистить", "Clear");
+            _lblRules.Text = T("Правил в replacements.txt: ", "Rules in replacements.txt: ") + _rulesCount;
+        }
+
         void RefreshRulesCount()
         {
             try
             {
                 ReplacerCore.EnsureDefaultConfig(_configPath);
-                int count = ReplacerCore.LoadRules(_configPath).Count;
-                _lblRules.Text = "Правил в replacements.txt: " + count;
+                _rulesCount = ReplacerCore.LoadRules(_configPath).Count;
+                _lblRules.Text = T("Правил в replacements.txt: ", "Rules in replacements.txt: ") + _rulesCount;
             }
             catch (Exception ex)
             {
-                _lblRules.Text = "Ошибка чтения правил: " + ex.Message;
+                _lblRules.Text = T("Ошибка чтения правил: ", "Error reading rules: ") + ex.Message;
             }
         }
 
@@ -865,7 +901,7 @@ namespace WordSymbolReplacer
             }
             catch (Exception ex)
             {
-                AppendLog("Не удалось открыть Блокнот: " + ex.Message);
+                AppendLog(T("Не удалось открыть Блокнот: ", "Failed to open Notepad: ") + ex.Message);
             }
         }
 
@@ -873,8 +909,10 @@ namespace WordSymbolReplacer
         {
             using (var dlg = new OpenFileDialog())
             {
-                dlg.Title = "Выберите документы Word";
-                dlg.Filter = "Документы Word (*.docx;*.doc;*.rtf;*.odt)|*.docx;*.doc;*.rtf;*.odt|Все файлы (*.*)|*.*";
+                dlg.Title = T("Выберите документы Word", "Select Word documents");
+                dlg.Filter = T(
+                    "Документы Word (*.docx;*.doc;*.rtf;*.odt)|*.docx;*.doc;*.rtf;*.odt|Все файлы (*.*)|*.*",
+                    "Word documents (*.docx;*.doc;*.rtf;*.odt)|*.docx;*.doc;*.rtf;*.odt|All files (*.*)|*.*");
                 dlg.Multiselect = true;
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                     StartProcessing(dlg.FileNames);
@@ -885,7 +923,7 @@ namespace WordSymbolReplacer
         {
             using (var dlg = new FolderBrowserDialog())
             {
-                dlg.Description = "Выберите папку с документами Word";
+                dlg.Description = T("Выберите папку с документами Word", "Select a folder with Word documents");
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                     StartProcessing(new[] { dlg.SelectedPath });
             }
@@ -916,6 +954,7 @@ namespace WordSymbolReplacer
             _btnConfig.Enabled = !busy;
             _chkInPlace.Enabled = !busy;
             _chkVerify.Enabled = !busy;
+            _cmbLang.Enabled = !busy;
             _dropPanel.BackColor = busy ? Color.FromArgb(240, 240, 240) : Color.FromArgb(245, 248, 255);
         }
 
@@ -933,7 +972,7 @@ namespace WordSymbolReplacer
         {
             if (_busy)
             {
-                AppendLog("Дождитесь завершения текущей обработки...");
+                AppendLog(T("Дождитесь завершения текущей обработки...", "Wait for the current task to finish..."));
                 return;
             }
 
@@ -944,13 +983,13 @@ namespace WordSymbolReplacer
             }
             catch (Exception ex)
             {
-                AppendLog("Ошибка чтения путей: " + ex.Message);
+                AppendLog(T("Ошибка чтения путей: ", "Error reading paths: ") + ex.Message);
                 return;
             }
 
             if (files.Count == 0)
             {
-                AppendLog("Подходящие файлы (.docx, .doc, .rtf, .odt) не найдены.");
+                AppendLog(T("Подходящие файлы (.docx, .doc, .rtf, .odt) не найдены.", "No supported files (.docx, .doc, .rtf, .odt) found."));
                 return;
             }
 
@@ -962,21 +1001,22 @@ namespace WordSymbolReplacer
             }
             catch (Exception ex)
             {
-                AppendLog("Ошибка чтения replacements.txt: " + ex.Message);
+                AppendLog(T("Ошибка чтения replacements.txt: ", "Error reading replacements.txt: ") + ex.Message);
                 return;
             }
 
             if (rules.Count == 0)
             {
-                AppendLog("В файле replacements.txt нет ни одного правила.");
+                AppendLog(T("В файле replacements.txt нет ни одного правила.", "No rules found in replacements.txt."));
                 return;
             }
 
             bool inPlace = _chkInPlace.Checked;
             bool verify = _chkVerify.Checked;
+            bool isEn = _isEn;
 
             SetBusy(true);
-            AppendLog("Найдено файлов: " + files.Count);
+            AppendLog((isEn ? "Files found: " : "Найдено файлов: ") + files.Count);
             AppendLog("");
 
             ThreadPool.QueueUserWorkItem(delegate
@@ -990,38 +1030,43 @@ namespace WordSymbolReplacer
                     try
                     {
                         if (ReplacerCore.ConvertibleExtensions.Contains(Path.GetExtension(file)))
-                            AppendLog("Конвертация " + Path.GetFileName(file) + " -> .docx ...");
+                            AppendLog((isEn ? "Converting " : "Конвертация ") + Path.GetFileName(file) + " -> .docx ...");
 
                         var res = ReplacerCore.ProcessFile(file, rules, inPlace, verify);
                         okCount++;
                         grandTotal += res.TotalReplacements;
 
                         var sb = new StringBuilder();
-                        sb.AppendLine("Готово: " + res.OutputPath);
+                        sb.AppendLine((isEn ? "Done: " : "Готово: ") + res.OutputPath);
                         if (res.WasConverted)
-                            sb.AppendLine("  Конвертирован: " + res.SourceExt + " -> .docx");
+                            sb.AppendLine((isEn ? "  Converted: " : "  Конвертирован: ") + res.SourceExt + " -> .docx");
                         foreach (var r in res.RulesSnapshot)
                         {
                             if (r.Count > 0)
                                 sb.AppendLine("  " + ReplacerCore.FormatRuleForDisplay(r) + " : " + r.Count);
                         }
-                        sb.Append("  Всего замен: " + res.TotalReplacements);
+                        sb.Append((isEn ? "  Total replacements: " : "  Всего замен: ") + res.TotalReplacements);
                         if (res.Verified)
-                            sb.Append(" | Осталось целевых: " + res.RemainingMatches);
+                            sb.Append((isEn ? " | Remaining target matches: " : " | Осталось целевых: ") + res.RemainingMatches);
                         sb.AppendLine();
                         AppendLog(sb.ToString());
                     }
                     catch (Exception ex)
                     {
                         errCount++;
-                        AppendLog("ОШИБКА: " + file);
+                        AppendLog((isEn ? "ERROR: " : "ОШИБКА: ") + file);
                         AppendLog("  " + ex.Message);
                         AppendLog("");
                     }
                 }
 
                 if (files.Count > 1)
-                    AppendLog("Итог: успешно " + okCount + ", ошибок " + errCount + ", всего замен: " + grandTotal + Environment.NewLine);
+                {
+                    AppendLog((isEn
+                        ? "Summary: succeeded " + okCount + ", errors " + errCount + ", total replacements: " + grandTotal
+                        : "Итог: успешно " + okCount + ", ошибок " + errCount + ", всего замен: " + grandTotal)
+                        + Environment.NewLine);
+                }
 
                 BeginInvoke(new Action(delegate
                 {
