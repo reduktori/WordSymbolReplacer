@@ -6,6 +6,8 @@ A lightweight Windows WinForms utility that replaces characters, words, and phra
 
 Written in pure C# with zero external dependencies — compiles with the built-in .NET Framework compiler (`csc.exe`).
 
+![WordSymbolReplacer GUI](screenshot.png)
+
 ## Features
 - Simple WinForms window with drag-and-drop support for **files and entire folders** (scans subfolders recursively, skipping Word temp files `~$*` and existing `*_fixed.docx` copies).
 - Works directly on **`.docx`** files while preserving formatting and styles.
