@@ -128,12 +128,15 @@ namespace WordSymbolReplacer
             sb.AppendLine("#   Кавычки:        « » (ёлочки)  „ “ ” (лапки / английские)  ‘ ’ (одиночные / апостроф)");
             sb.AppendLine("#   Типографика:    … (многоточие)  № (номер)  § (параграф)  • (точка-маркер)");
             sb.AppendLine("#   Прочие знаки:   ° (градус)  ± (плюс-минус)  × (умножить)  © ® ™  ← → (стрелки)");
+            sb.AppendLine("#   Лигатуры (PDF): ﬁ (fi)  ﬂ (fl)  ﬀ (ff)  ﬃ (ffi)  ﬄ (ffl)");
             sb.AppendLine("#   Невидимые:      \\nbsp (неразрывный пробел)  \\shy (мягкий перенос)");
             sb.AppendLine("#");
             sb.AppendLine("# Примеры:");
             sb.AppendLine("#   … => ...");
             sb.AppendLine("#   “ => \"");
             sb.AppendLine("#   ” => \"");
+            sb.AppendLine("#   ﬁ => fi");
+            sb.AppendLine("#   ﬂ => fl");
             sb.AppendLine("#   \\nbsp => \\s");
             sb.AppendLine("#   \\shy =>");
             sb.AppendLine("#   т.д. => и так далее");
