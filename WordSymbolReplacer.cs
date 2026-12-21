@@ -45,6 +45,7 @@ namespace WordSymbolReplacer
         public const string DrawingNs = "http://schemas.openxmlformats.org/drawingml/2006/main";
         public const string XmlNs = "http://www.w3.org/XML/1998/namespace";
         public const string ConfigFileName = "replacements.txt";
+        public const string ConfigFileNameEn = "replacements_en.txt";
 
         static readonly HashSet<string> SkippedXmlNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -67,6 +68,11 @@ namespace WordSymbolReplacer
         public static string DefaultConfigPath
         {
             get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ConfigFileName); }
+        }
+
+        public static string DefaultConfigPathEn
+        {
+            get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ConfigFileNameEn); }
         }
 
         public static List<string> ExpandInputPaths(IEnumerable<string> rawPaths)
@@ -108,7 +114,7 @@ namespace WordSymbolReplacer
             return result;
         }
 
-        public static void EnsureDefaultConfig(string configPath)
+        public static void EnsureDefaultConfig(string configPath, bool isEn = false)
         {
             if (File.Exists(configPath))
                 return;
@@ -118,41 +124,80 @@ namespace WordSymbolReplacer
                 Directory.CreateDirectory(dir);
 
             var sb = new StringBuilder();
-            sb.AppendLine("# Список замен для WordSymbolReplacer");
-            sb.AppendLine("# Формат: что искать => на что менять");
-            sb.AppendLine("# Можно менять, удалять и добавлять символы, слова или фразы.");
-            sb.AppendLine("# Строки, начинающиеся с #, игнорируются.");
-            sb.AppendLine("# Спецобозначения: \\s = пробел, \\t = табуляция, \\nbsp = неразрывный пробел, \\shy = мягкий перенос, \\\\ = обратный слэш.");
-            sb.AppendLine("#");
-            sb.AppendLine("# Шпаргалка по спецсимволам (можно просто копировать):");
-            sb.AppendLine("#   Тире и минусы:  — (длинное)  – (среднее)  ― (горизонт. черта)  ‒ (цифровое)  − (минус)");
-            sb.AppendLine("#   Кавычки:        « » (ёлочки)  „ “ ” (лапки / английские)  ‘ ’ (одиночные / апостроф)");
-            sb.AppendLine("#   Типографика:    … (многоточие)  № (номер)  § (параграф)  • (точка-маркер)");
-            sb.AppendLine("#   Прочие знаки:   ° (градус)  ± (плюс-минус)  × (умножить)  © ® ™  ← → (стрелки)");
-            sb.AppendLine("#   Лигатуры (PDF): ﬁ (fi)  ﬂ (fl)  ﬀ (ff)  ﬃ (ffi)  ﬄ (ffl)");
-            sb.AppendLine("#   Невидимые:      \\nbsp (неразрывный пробел)  \\shy (мягкий перенос)");
-            sb.AppendLine("#");
-            sb.AppendLine("# Примеры:");
-            sb.AppendLine("#   … => ...");
-            sb.AppendLine("#   “ => \"");
-            sb.AppendLine("#   ” => \"");
-            sb.AppendLine("#   ﬁ => fi");
-            sb.AppendLine("#   ﬂ => fl");
-            sb.AppendLine("#   \\nbsp => \\s");
-            sb.AppendLine("#   \\shy =>");
-            sb.AppendLine("#   т.д. => и так далее");
-            sb.AppendLine("#   лишнее слово =>");
-            sb.AppendLine("#   \\s\\s => \\s");
-            sb.AppendLine();
-            sb.AppendLine("--- => -");
-            sb.AppendLine("— => -");
-            sb.AppendLine("– => -");
-            sb.AppendLine("« => \"");
-            sb.AppendLine("» => \"");
-            sb.AppendLine("ё => е");
-            sb.AppendLine("Ё => Е");
-            sb.AppendLine("ъ => ь");
-            sb.AppendLine("Ъ => Ь");
+            if (isEn)
+            {
+                sb.AppendLine("# Replacement rules for WordSymbolReplacer (English preset)");
+                sb.AppendLine("# Format: find => replace");
+                sb.AppendLine("# You can edit, remove, or add characters, words, or phrases.");
+                sb.AppendLine("# Lines starting with # are comments.");
+                sb.AppendLine("# Tokens: \\s = space, \\t = tab, \\nbsp = non-breaking space, \\shy = soft hyphen, \\\\ = backslash.");
+                sb.AppendLine("#");
+                sb.AppendLine("# Special character cheat sheet (copy & paste):");
+                sb.AppendLine("#   Dashes & minus: — (em)  – (en)  ― (horiz. bar)  ‒ (figure)  − (minus)");
+                sb.AppendLine("#   Quotes:         “ ” ‘ ’  « »  „");
+                sb.AppendLine("#   Typography:     … (ellipsis)  • (bullet)  § (section)  °  ±  ×  © ® ™  ← →");
+                sb.AppendLine("#   PDF ligatures:  ﬁ (fi)  ﬂ (fl)  ﬀ (ff)  ﬃ (ffi)  ﬄ (ffl)");
+                sb.AppendLine("#   Invisible:      \\nbsp (non-breaking space)  \\shy (soft hyphen)");
+                sb.AppendLine("#");
+                sb.AppendLine("# Examples:");
+                sb.AppendLine("#   \\s\\s => \\s");
+                sb.AppendLine("#   delve into => explore");
+                sb.AppendLine("#   unwanted phrase =>");
+                sb.AppendLine();
+                sb.AppendLine("--- => -");
+                sb.AppendLine("— => -");
+                sb.AppendLine("– => -");
+                sb.AppendLine("“ => \"");
+                sb.AppendLine("” => \"");
+                sb.AppendLine("‘ => '");
+                sb.AppendLine("’ => '");
+                sb.AppendLine("… => ...");
+                sb.AppendLine("ﬁ => fi");
+                sb.AppendLine("ﬂ => fl");
+                sb.AppendLine("ﬀ => ff");
+                sb.AppendLine("ﬃ => ffi");
+                sb.AppendLine("ﬄ => ffl");
+                sb.AppendLine("\\nbsp => \\s");
+                sb.AppendLine("\\shy =>");
+            }
+            else
+            {
+                sb.AppendLine("# Список замен для WordSymbolReplacer");
+                sb.AppendLine("# Формат: что искать => на что менять");
+                sb.AppendLine("# Можно менять, удалять и добавлять символы, слова или фразы.");
+                sb.AppendLine("# Строки, начинающиеся с #, игнорируются.");
+                sb.AppendLine("# Спецобозначения: \\s = пробел, \\t = табуляция, \\nbsp = неразрывный пробел, \\shy = мягкий перенос, \\\\ = обратный слэш.");
+                sb.AppendLine("#");
+                sb.AppendLine("# Шпаргалка по спецсимволам (можно просто копировать):");
+                sb.AppendLine("#   Тире и минусы:  — (длинное)  – (среднее)  ― (горизонт. черта)  ‒ (цифровое)  − (минус)");
+                sb.AppendLine("#   Кавычки:        « » (ёлочки)  „ “ ” (лапки / английские)  ‘ ’ (одиночные / апостроф)");
+                sb.AppendLine("#   Типографика:    … (многоточие)  № (номер)  § (параграф)  • (точка-маркер)");
+                sb.AppendLine("#   Прочие знаки:   ° (градус)  ± (плюс-минус)  × (умножить)  © ® ™  ← → (стрелки)");
+                sb.AppendLine("#   Лигатуры (PDF): ﬁ (fi)  ﬂ (fl)  ﬀ (ff)  ﬃ (ffi)  ﬄ (ffl)");
+                sb.AppendLine("#   Невидимые:      \\nbsp (неразрывный пробел)  \\shy (мягкий перенос)");
+                sb.AppendLine("#");
+                sb.AppendLine("# Примеры:");
+                sb.AppendLine("#   … => ...");
+                sb.AppendLine("#   “ => \"");
+                sb.AppendLine("#   ” => \"");
+                sb.AppendLine("#   ﬁ => fi");
+                sb.AppendLine("#   ﬂ => fl");
+                sb.AppendLine("#   \\nbsp => \\s");
+                sb.AppendLine("#   \\shy =>");
+                sb.AppendLine("#   т.д. => и так далее");
+                sb.AppendLine("#   лишнее слово =>");
+                sb.AppendLine("#   \\s\\s => \\s");
+                sb.AppendLine();
+                sb.AppendLine("--- => -");
+                sb.AppendLine("— => -");
+                sb.AppendLine("– => -");
+                sb.AppendLine("« => \"");
+                sb.AppendLine("» => \"");
+                sb.AppendLine("ё => е");
+                sb.AppendLine("Ё => Е");
+                sb.AppendLine("ъ => ь");
+                sb.AppendLine("Ъ => Ь");
+            }
 
             File.WriteAllText(configPath, sb.ToString(), new UTF8Encoding(true));
         }
@@ -688,7 +733,7 @@ namespace WordSymbolReplacer
 
     class MainForm : Form
     {
-        readonly string _configPath;
+        readonly string _customConfigPath;
         readonly string[] _initialPaths;
         readonly Panel _dropPanel;
         readonly Label _lblDrop;
@@ -706,9 +751,9 @@ namespace WordSymbolReplacer
         bool _busy;
         int _rulesCount;
 
-        public MainForm(string configPath, bool initialInPlace, string[] initialPaths)
+        public MainForm(string customConfigPath, bool initialInPlace, string[] initialPaths)
         {
-            _configPath = configPath;
+            _customConfigPath = customConfigPath;
             _initialPaths = initialPaths ?? new string[0];
             _isEn = !string.Equals(CultureInfo.CurrentUICulture.TwoLetterISOLanguageName, "ru", StringComparison.OrdinalIgnoreCase);
 
@@ -827,6 +872,7 @@ namespace WordSymbolReplacer
             _cmbLang.SelectedIndexChanged += delegate
             {
                 _isEn = _cmbLang.SelectedIndex == 1;
+                RefreshRulesCount();
                 ApplyLanguage();
             };
 
@@ -859,6 +905,21 @@ namespace WordSymbolReplacer
             };
         }
 
+        string ActiveConfigPath
+        {
+            get
+            {
+                if (!string.IsNullOrEmpty(_customConfigPath))
+                    return _customConfigPath;
+                return _isEn ? ReplacerCore.DefaultConfigPathEn : ReplacerCore.DefaultConfigPath;
+            }
+        }
+
+        string ActiveConfigName
+        {
+            get { return Path.GetFileName(ActiveConfigPath); }
+        }
+
         string T(string ru, string en) { return _isEn ? en : ru; }
 
         void ApplyLanguage()
@@ -875,16 +936,17 @@ namespace WordSymbolReplacer
             _btnConfig.Text = T("Настроить замены", "Edit rules");
             _lblReport.Text = T("Отчёт:", "Report:");
             _btnClear.Text = T("Очистить", "Clear");
-            _lblRules.Text = T("Правил в replacements.txt: ", "Rules in replacements.txt: ") + _rulesCount;
+            _lblRules.Text = T("Правил в ", "Rules in ") + ActiveConfigName + ": " + _rulesCount;
         }
 
         void RefreshRulesCount()
         {
             try
             {
-                ReplacerCore.EnsureDefaultConfig(_configPath);
-                _rulesCount = ReplacerCore.LoadRules(_configPath).Count;
-                _lblRules.Text = T("Правил в replacements.txt: ", "Rules in replacements.txt: ") + _rulesCount;
+                string cfg = ActiveConfigPath;
+                ReplacerCore.EnsureDefaultConfig(cfg, _isEn);
+                _rulesCount = ReplacerCore.LoadRules(cfg).Count;
+                _lblRules.Text = T("Правил в ", "Rules in ") + ActiveConfigName + ": " + _rulesCount;
             }
             catch (Exception ex)
             {
@@ -896,8 +958,9 @@ namespace WordSymbolReplacer
         {
             try
             {
-                ReplacerCore.EnsureDefaultConfig(_configPath);
-                Process.Start("notepad.exe", "\"" + _configPath + "\"");
+                string cfg = ActiveConfigPath;
+                ReplacerCore.EnsureDefaultConfig(cfg, _isEn);
+                Process.Start("notepad.exe", "\"" + cfg + "\"");
             }
             catch (Exception ex)
             {
@@ -994,20 +1057,22 @@ namespace WordSymbolReplacer
             }
 
             List<ReplaceRule> rules;
+            string activeCfg = ActiveConfigPath;
+            string activeName = ActiveConfigName;
             try
             {
-                ReplacerCore.EnsureDefaultConfig(_configPath);
-                rules = ReplacerCore.LoadRules(_configPath);
+                ReplacerCore.EnsureDefaultConfig(activeCfg, _isEn);
+                rules = ReplacerCore.LoadRules(activeCfg);
             }
             catch (Exception ex)
             {
-                AppendLog(T("Ошибка чтения replacements.txt: ", "Error reading replacements.txt: ") + ex.Message);
+                AppendLog(T("Ошибка чтения ", "Error reading ") + activeName + ": " + ex.Message);
                 return;
             }
 
             if (rules.Count == 0)
             {
-                AppendLog(T("В файле replacements.txt нет ни одного правила.", "No rules found in replacements.txt."));
+                AppendLog(T("В файле " + activeName + " нет ни одного правила.", "No rules found in " + activeName + "."));
                 return;
             }
 
@@ -1100,18 +1165,20 @@ namespace WordSymbolReplacer
                     paths.Add(arg.Trim().Trim('"'));
             }
 
-            string configPath = string.IsNullOrEmpty(customConfig)
-                ? ReplacerCore.DefaultConfigPath
+            string resolvedCustomConfig = string.IsNullOrEmpty(customConfig)
+                ? null
                 : Path.GetFullPath(customConfig);
 
-            ReplacerCore.EnsureDefaultConfig(configPath);
-
             if (noGui)
-                return RunCli(configPath, inPlace, paths);
+            {
+                string cliConfig = resolvedCustomConfig ?? ReplacerCore.DefaultConfigPath;
+                ReplacerCore.EnsureDefaultConfig(cliConfig, false);
+                return RunCli(cliConfig, inPlace, paths);
+            }
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm(configPath, inPlace, paths.ToArray()));
+            Application.Run(new MainForm(resolvedCustomConfig, inPlace, paths.ToArray()));
             return 0;
         }
 
