@@ -26,6 +26,7 @@ Written in pure C# with zero external dependencies — compiles with the built-i
 
 ## `replacements.txt` Format
 ```text
+# Default typographic & Cyrillic cleanup
 --- => -
 — => -
 – => -
@@ -35,6 +36,20 @@ Written in pure C# with zero external dependencies — compiles with the built-i
 Ё => Е
 ъ => ь
 Ъ => Ь
+
+# English AI-text & PDF ligature cleanup (copy what you need)
+“ => "
+” => "
+‘ => '
+’ => '
+… => ...
+ﬁ => fi
+ﬂ => fl
+ﬀ => ff
+ﬃ => ffi
+ﬄ => ffl
+\nbsp => \s
+\shy =>
 ```
 - Lines starting with `#` are comments.
 - Leave the right side empty (`word =>`) to delete matching text.
