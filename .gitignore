@@ -1,0 +1,8 @@
+*.exe
+*.docx
+*.doc
+*.rtf
+*.odt
+*_fixed.*
+*_tmp_*
+*_conv_*
