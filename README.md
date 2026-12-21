@@ -1,28 +1,30 @@
+English | [Русский](README.ru.md)
+
 # WordSymbolReplacer
 
-Небольшая утилита с простым окном (WinForms) для Windows, которая заменяет символы, слова и фразы по всему документу Microsoft Word (основной текст, таблицы, колонтитулы, сноски, надписи).
+A lightweight Windows WinForms utility that replaces characters, words, and phrases across entire Microsoft Word documents (body text, tables, headers, footers, footnotes, and text boxes).
 
-Написана на чистом C# без сторонних зависимостей — собирается встроенным компилятором .NET Framework (`csc.exe`).
+Written in pure C# with zero external dependencies — compiles with the built-in .NET Framework compiler (`csc.exe`).
 
-## Возможности
-- Удобное окно с перетаскиванием **файлов и целых папок** (рекурсивно находит все документы внутри, игнорируя `~$*` и `*_fixed.docx`).
-- Работает напрямую с **`.docx`** (сохраняет форматирование и стили).
-- Автоматически конвертирует **`.doc`**, **`.rtf`**, **`.odt`** в `.docx` (если установлен Microsoft Word).
-- Настраиваемый список правил в файле `replacements.txt` рядом с `.exe` (создаётся автоматически при первом запуске, со шпаргалкой по спецсимволам).
-- Поддерживает замену символов, слов, фраз (в том числе разорванных по разным XML-тегам), удаление текста и полное схлопывание повторяющихся пробелов (`\s\s => \s`).
-- Встроенная **автопроверка после замены** (`Осталось целевых: 0`).
-- Галочка **«Перезаписывать исходный файл»** (по умолчанию создаётся безопасная копия `*_fixed.docx`).
+## Features
+- Simple WinForms window with drag-and-drop support for **files and entire folders** (scans subfolders recursively, skipping Word temp files `~$*` and existing `*_fixed.docx` copies).
+- Works directly on **`.docx`** files while preserving formatting and styles.
+- Automatically converts **`.doc`**, **`.rtf`**, and **`.odt`** to `.docx` via installed Microsoft Word.
+- Editable rules stored in `replacements.txt` next to the `.exe` (auto-created on first launch with a special-character cheat sheet).
+- Supports characters, words, phrases (including runs split across multiple XML tags), text deletion, and full collapsing of repeated spaces (`\s\s => \s`).
+- Built-in **post-replacement verification** (`Remaining target matches: 0`).
+- Optional **overwrite original file** checkbox (creates a safe `*_fixed.docx` copy by default).
 
-## Как пользоваться
-1. Скачайте `WordSymbolReplacer.exe` из раздела **Releases** (или соберите сами через `build.bat`).
-2. Запустите `WordSymbolReplacer.exe` двойным кликом (или перетащите файлы/папку прямо на иконку `.exe`).
-3. Перетащите нужные документы или целую папку в окно (либо нажмите **«Выбрать файлы...»** / **«Выбрать папку...»**).
-4. Для редактирования правил нажмите **«Настроить замены»** — откроется `replacements.txt` в Блокноте.
+## Usage
+1. Download `WordSymbolReplacer.exe` from the **Releases** tab (or build it locally with `build.bat`).
+2. Double-click `WordSymbolReplacer.exe` (or drag files/folders directly onto the `.exe` icon).
+3. Drop your documents or a whole folder into the window (or click **Choose files...** / **Choose folder...**).
+4. Click **Edit rules** to open `replacements.txt` in Notepad.
 
-> Для запуска из скриптов без окна поддерживаются флаги `--no-gui`, `--in-place` и `--config <путь>`.
-> Если Windows покажет предупреждение SmartScreen — это нормально для программы без платной подписи: нажмите **«Подробнее» → «Выполнить в любом случае»**.
+> For scripting without a window, CLI flags `--no-gui`, `--in-place`, and `--config <path>` are supported.
+> If Windows SmartScreen warns about an unknown publisher, click **More info → Run anyway** (normal for an unsigned open-source build).
 
-## Формат `replacements.txt`
+## `replacements.txt` Format
 ```text
 --- => -
 — => -
@@ -34,9 +36,9 @@
 ъ => ь
 Ъ => Ь
 ```
-- Строки с `#` — комментарии.
-- Пустая правая часть (`слово =>`) удаляет найденный текст.
-- Спецобозначения: `\s` (пробел), `\t` (табуляция), `\nbsp` (неразрывный пробел), `\shy` (мягкий перенос), `\\` (обратный слэш).
+- Lines starting with `#` are comments.
+- Leave the right side empty (`word =>`) to delete matching text.
+- Special tokens: `\s` (space), `\t` (tab), `\nbsp` (non-breaking space), `\shy` (soft hyphen), `\\` (backslash).
 
-## Сборка из исходников
-Запустите `build.bat` (нужен только встроенный в Windows 10/11 .NET Framework 4.x) — рядом появится `WordSymbolReplacer.exe`.
+## Build from Source
+Run `build.bat` (only requires .NET Framework 4.x, built into Windows 10/11) to produce `WordSymbolReplacer.exe`.
